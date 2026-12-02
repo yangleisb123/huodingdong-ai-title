@@ -52,6 +52,39 @@
     return result;
   }
 
+  const minTitleLength = 200;
+
+  function scrollContainer() {
+    const row = document.querySelector('.virtual-table-tr--line');
+    for (let el = row?.parentElement; el && el !== document.documentElement; el = el.parentElement) {
+      if (el.scrollHeight > el.clientHeight + 5 && /auto|scroll/.test(getComputedStyle(el).overflowY)) return el;
+    }
+    return document.scrollingElement || document.documentElement;
+  }
+
+  async function locateRow(key) {
+    const match = () => rows().filter(row => row.key === key);
+    let found = match();
+    if (found.length === 1) return found[0];
+    if (found.length > 1) throw err('当前页找到多条相同记录，请核对原页面。');
+    const scroller = scrollContainer();
+    const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+    if (maxScroll <= 0) return null;
+    const step = Math.max(240, Math.floor(scroller.clientHeight * 0.65));
+    const positions = [0];
+    for (let y = step; y < maxScroll; y += step) positions.push(y);
+    positions.push(maxScroll);
+    for (const y of positions) {
+      scroller.scrollTop = y;
+      scroller.dispatchEvent(new Event('scroll'));
+      await sleep(160);
+      found = match();
+      if (found.length === 1) return found[0];
+      if (found.length > 1) throw err('当前页找到多条相同记录，请核对原页面。');
+    }
+    return null;
+  }
+
   const rowFor = key => {
     const matches = rows().filter(row => row.key === key);
     if (matches.length !== 1) throw err('当前页找不到唯一的可编辑记录，请核对原页面。');
@@ -81,7 +114,8 @@
   async function openRow(key) {
     if (editor() || [...document.querySelectorAll(titleSelector)].some(visible))
       throw err('请先关闭当前商品编辑窗口。');
-    const row = rowFor(key);
+    const row = await locateRow(key);
+    if (!row) throw err('当前页找不到唯一的可编辑记录，请核对原页面。');
     row.edit.click();
     return wait(() => {
       const view = editor();
@@ -150,6 +184,9 @@
     if (typeof title !== 'string' || !/^[\x20-\x7e]+$/.test(title) || !/[A-Za-z]/.test(title) ||
         title.length > 255 || /^(\s*(title:|[-*] |\d+\. )|SKIP$)/i.test(title)) {
       return '请输入一行不超过 255 字符的英文标题。';
+    }
+    if (title.length < minTitleLength) {
+      return '标题不足 ' + minTitleLength + ' 字符（当前 ' + title.length + ' 字符），请补充后再保存。';
     }
     if (/\b(best|no[.\s]*1|top|guaranteed|cheapest|original|authentic|anti[- ]?bacterial|allergy[- ]free|non[- ]?toxic)\b|100%|https?:|www\.|@/i.test(title)) {
       return '标题含禁用词或站外联系方式。';
@@ -250,10 +287,10 @@
       field.setAttribute('aria-label', '候选标题');
       field.value = item.title;
       field.disabled = busy;
-      const count = element('small', item.title.length + ' / 255 字符', card);
+      const count = element('small', item.title.length + ' / 200–255 字符', card);
       field.addEventListener('input', () => {
         item.title = field.value;
-        count.textContent = field.value.length + ' / 255 字符';
+        count.textContent = field.value.length + ' / 200–255 字符';
       });
       if (!item.key) button(card, '填入标题框', () => applySingle(item), { disabled: busy, primary: true });
     }
@@ -358,10 +395,31 @@
 
   chrome.runtime.onMessage.addListener((message, sender, reply) => {
     if (sender.id !== chrome.runtime.id || message.type !== 'readDraft') return;
-    let verified = false;
-    try { verified = hasTitle(rowFor(message.key), message.title); } catch {}
-    reply({ verified });
+    (async () => {
+      if (!rows().length) return reply({ verified: false });
+      const row = await locateRow(message.key).catch(() => null);
+      reply({ verified: Boolean(row && hasTitle(row, message.title)) });
+    })();
+    return true;
   });
+
+  async function waitEditorReady(view, timeout = 8000) {
+    const end = Date.now() + timeout;
+    let quietSince = 0;
+    while (onPage() && Date.now() < end) {
+      const loading = [...view.root.querySelectorAll('.t-loading,.t-loading__overlay,[class*="loading"]')]
+        .some(el => visible(el));
+      const busyBtn = view.save.disabled || view.save.getAttribute('aria-disabled') === 'true' ||
+        /loading/i.test(view.save.className);
+      if (!loading && !busyBtn) {
+        if (!quietSince) quietSince = Date.now();
+        if (Date.now() - quietSince >= 1200) return;
+      } else {
+        quietSince = 0;
+      }
+      await sleep(150);
+    }
+  }
 
   function saveBatch() {
     work(async () => {
@@ -387,6 +445,7 @@
             await closeEditor(view);
             throw err('标题超过产品标题输入框允许的长度。');
           }
+          await waitEditorReady(view);
           fill(view, title);
           if (view.save.disabled || view.save.getAttribute('aria-disabled') === 'true') {
             fill(view, item.original);
@@ -395,10 +454,24 @@
           }
           clicked = true;
           view.save.click();
-          const updated = await wait(() => {
+          let updated = await wait(() => {
             try { return hasTitle(rowFor(item.key), title); }
             catch { return false; }
-          }, '等待列表更新', 8500).catch(() => false);
+          }, '等待列表更新', 3500).catch(() => false);
+          if (!updated && visible(view.field) && !view.save.disabled && !/loading/i.test(view.save.className)) {
+            await waitEditorReady(view, 4000);
+            fill(view, title);
+            view.save.click();
+            updated = await wait(() => {
+              try { return hasTitle(rowFor(item.key), title); }
+              catch { return false; }
+            }, '等待列表更新', 7000).catch(() => false);
+          } else if (!updated) {
+            updated = await wait(() => {
+              try { return hasTitle(rowFor(item.key), title); }
+              catch { return false; }
+            }, '等待列表更新', 5500).catch(() => false);
+          }
           if (!updated || visible(view.field)) {
             status = '正在重新读取草稿箱，核对 ' + item.id + '…';
             render();
@@ -436,8 +509,12 @@
     render();
     const next = items.find(item => item.selected && !item.saved && !item.uncertain && !validation(item.title.trim()));
     try {
-      if (next) await wait(() => rows().some(row => row.key === next.key),
-        '已保留候选标题。请切回原来的列表页，再点「保存选中的标题」。', 12000);
+      if (next) {
+        await wait(() => rows().length > 0,
+          '已保留候选标题。请切回原来的列表页，再点「保存选中的标题」。', 12000);
+        const found = await locateRow(next.key);
+        if (!found) throw err('已保留候选标题。请切回原来的列表页，再点「保存选中的标题」。');
+      }
       busy = false;
       saveBatch();
     } catch (error) { busy = false; status = error.message; render(); }
