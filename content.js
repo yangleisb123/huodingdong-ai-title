@@ -403,6 +403,14 @@
     return true;
   });
 
+  function errorToast() {
+    return [...document.querySelectorAll('.t-message.t-is-error,.t-message.t-is-warning,.t-notification.t-is-error')]
+      .filter(visible)
+      .map(node => normalize(node.textContent))
+      .filter(Boolean)
+      .join('；');
+  }
+
   async function waitEditorReady(view, timeout = 8000) {
     const end = Date.now() + timeout;
     let quietSince = 0;
@@ -452,26 +460,30 @@
             await closeEditor(view);
             throw err('货叮咚保存按钮当前不可用。');
           }
+          const priorToast = errorToast();
+          const saveOutcome = () => {
+            const toast = errorToast();
+            if (toast && toast !== priorToast) return { rejected: toast };
+            try { if (hasTitle(rowFor(item.key), title)) return { updated: true }; } catch {}
+            return false;
+          };
           clicked = true;
           view.save.click();
-          let updated = await wait(() => {
-            try { return hasTitle(rowFor(item.key), title); }
-            catch { return false; }
-          }, '等待列表更新', 3500).catch(() => false);
-          if (!updated && visible(view.field) && !view.save.disabled && !/loading/i.test(view.save.className)) {
+          let outcome = await wait(saveOutcome, '等待列表更新', 3500).catch(() => null);
+          if (!outcome && visible(view.field) && !view.save.disabled && !/loading/i.test(view.save.className)) {
             await waitEditorReady(view, 4000);
             fill(view, title);
             view.save.click();
-            updated = await wait(() => {
-              try { return hasTitle(rowFor(item.key), title); }
-              catch { return false; }
-            }, '等待列表更新', 7000).catch(() => false);
-          } else if (!updated) {
-            updated = await wait(() => {
-              try { return hasTitle(rowFor(item.key), title); }
-              catch { return false; }
-            }, '等待列表更新', 5500).catch(() => false);
+            outcome = await wait(saveOutcome, '等待列表更新', 7000).catch(() => null);
+          } else if (!outcome) {
+            outcome = await wait(saveOutcome, '等待列表更新', 5500).catch(() => null);
           }
+          if (outcome?.rejected) {
+            item.error = '货叮咚阻止保存：' + outcome.rejected;
+            await closeEditor(view);
+            continue;
+          }
+          const updated = Boolean(outcome?.updated);
           if (!updated || visible(view.field)) {
             status = '正在重新读取草稿箱，核对 ' + item.id + '…';
             render();
