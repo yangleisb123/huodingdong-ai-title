@@ -18,10 +18,44 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     chrome.runtime.openOptionsPage();
     return;
   }
+  const queueKey = 'resume:' + sender.tab?.id;
+  if (message.type === 'verifyDraft') {
+    verifyDraft(page.href, message).then(reply, () => reply({ verified: false }));
+    return true;
+  }
+  if (message.type === 'resumeAfterReload') {
+    chrome.storage.session.set({ [queueKey]: { items: message.items, at: Date.now() } })
+      .then(() => reply({ ok: true }), () => reply({ ok: false }));
+    return true;
+  }
+  if (message.type === 'takeQueue') {
+    (async () => {
+      const queue = (await chrome.storage.session.get(queueKey))[queueKey];
+      if (queue) await chrome.storage.session.remove(queueKey);
+      reply(queue && Date.now() - queue.at < 60000 ? queue.items : null);
+    })().catch(() => reply(null));
+    return true;
+  }
   if (message.type !== 'generate') return;
   generate(message).then(reply, error => reply({ error: error.message }));
   return true;
 });
+
+async function verifyDraft(url, { key, title }) {
+  const tab = await chrome.tabs.create({ url, active: false });
+  try {
+    const end = Date.now() + 18000;
+    while (Date.now() < end) {
+      const result = await chrome.tabs.sendMessage(tab.id, { type: 'readDraft', key, title }, { frameId: 0 })
+        .catch(() => null);
+      if (result?.verified) return result;
+      await new Promise(resolve => setTimeout(resolve, 400));
+    }
+    return { verified: false };
+  } finally {
+    await chrome.tabs.remove(tab.id).catch(() => {});
+  }
+}
 
 async function generate({ original, image, inline }) {
   await restricted;

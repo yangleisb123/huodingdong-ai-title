@@ -356,6 +356,13 @@
 
   const hasTitle = (row, title) => row.title === normalize(title);
 
+  chrome.runtime.onMessage.addListener((message, sender, reply) => {
+    if (sender.id !== chrome.runtime.id || message.type !== 'readDraft') return;
+    let verified = false;
+    try { verified = hasTitle(rowFor(message.key), message.title); } catch {}
+    reply({ verified });
+  });
+
   function saveBatch() {
     work(async () => {
       const targets = items.filter(item => item.key && item.selected && !item.saved && !item.uncertain);
@@ -388,10 +395,21 @@
           }
           clicked = true;
           view.save.click();
-          await wait(() => {
+          const updated = await wait(() => {
             try { return hasTitle(rowFor(item.key), title); }
             catch { return false; }
-          }, '页面未确认标题已保存，请人工核对该条。', 8500);
+          }, '等待列表更新', 8500).catch(() => false);
+          if (!updated || visible(view.field)) {
+            status = '正在重新读取草稿箱，核对 ' + item.id + '…';
+            render();
+            const result = await chrome.runtime.sendMessage({ type: 'verifyDraft', key: item.key, title });
+            if (!result?.verified) throw err('重新读取草稿箱后仍未确认新标题。请核对该条。');
+            item.saved = true;
+            const checkpoint = await chrome.runtime.sendMessage({ type: 'resumeAfterReload', items });
+            if (!checkpoint?.ok) throw err('已确认保存，但无法保留剩余队列。请关闭编辑窗口后继续。');
+            location.reload();
+            return;
+          }
           item.saved = true;
           const remaining = editor();
           if (remaining?.field === view.field) await closeEditor(remaining);
@@ -410,6 +428,20 @@
   }
 
   render();
+  chrome.runtime.sendMessage({ type: 'takeQueue' }).then(async queue => {
+    if (!Array.isArray(queue) || !queue.length || busy || !onPage()) return;
+    items = queue;
+    panel = busy = true;
+    status = '已核对保存结果，正在恢复草稿列表…';
+    render();
+    const next = items.find(item => item.selected && !item.saved && !item.uncertain && !validation(item.title.trim()));
+    try {
+      if (next) await wait(() => rows().some(row => row.key === next.key),
+        '已保留候选标题。请切回原来的列表页，再点「保存选中的标题」。', 12000);
+      busy = false;
+      saveBatch();
+    } catch (error) { busy = false; status = error.message; render(); }
+  }).catch(() => {});
   let previous = location.pathname;
   setInterval(() => {
     if (previous === location.pathname) return;
