@@ -1,0 +1,13 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>货叮咚 AI 改名设置</title>
+<style>
+body{font:16px system-ui,sans-serif;color:#172437;background:#f2f5fa;margin:0}
+main{max-width:540px;margin:56px auto;padding:32px;background:white;border-radius:16px}
+label{display:block;margin:20px 0}input:not([type=checkbox]){display:block;box-sizing:border-box;width:100%;padding:10px;margin-top:6px;font:inherit;border:1px solid #aab7c9;border-radius:6px}
+small{display:block;margin-top:6px;color:#48596f}button{padding:9px 16px;color:white;background:#1457ba;border:0;border-radius:6px;font:inherit}output{display:block;margin-top:14px}
+</style>
+<main><h1>货叮咚 AI 改名</h1>
+<form><label>模型 ID<input id="model" maxlength="180" autocomplete="off"></label>
+<label>模型网关<input id="gateway" type="url" maxlength="2048" autocomplete="off"><small>留空使用默认网关。选择其他域名时，Chrome 会请求对应站点的访问权限。</small></label>
+<label>API Key<input id="key" required type="password" maxlength="512" autocomplete="off"><small>保存在此 Chrome 配置的扩展本地存储。</small></label>
+<label><input id="inline" type="checkbox"> 发送图片文件内容<small>默认发送图文描述首图的链接。网关取不到图时可尝试此选项，图片站点须允许浏览器读取。</small></label>
+<button disabled>保存设置</button><output role="status"></output></form></main><script type="module" src="options.js"></script></html>

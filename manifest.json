@@ -1,0 +1,38 @@
+{
+  "manifest_version": 3,
+  "name": "货叮咚 TikTok AI 改名",
+  "version": "0.2.0",
+  "description": "预览并更新货叮咚 TikTok 产品发布页的仿真花标题",
+  "permissions": [
+    "storage"
+  ],
+  "host_permissions": [
+    "https://tencent.yanglei.icu/*"
+  ],
+  "optional_host_permissions": [
+    "https://*/*"
+  ],
+  "background": {
+    "service_worker": "worker.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "AI 改名设置"
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.huodingdong.com/member/product/tiktok/publish*",
+        "https://huodingdong.com/member/product/tiktok/publish*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}
