@@ -103,6 +103,9 @@ async function generate({ original, image, inline }) {
 }
 
 async function requestTitle(endpoint, key, model, messages) {
+  const payload = { model, stream: false, messages };
+  if (/^(xing4|telechat3)/i.test(model)) payload.chat_template_kwargs = { enable_thinking: false };
+  const body = JSON.stringify(payload);
   let lastError;
   for (let retry = 0; retry < 3; retry++) {
     if (retry) await new Promise(resolve => setTimeout(resolve, retry * 1500));
@@ -111,12 +114,12 @@ async function requestTitle(endpoint, key, model, messages) {
       response = await fetch(endpoint, {
         method: 'POST',
         redirect: 'error',
-        signal: AbortSignal.timeout(35000),
+        signal: AbortSignal.timeout(60000),
         headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model, stream: false, messages })
+        body
       });
     } catch {
-      lastError = new Error('模型连接失败或等待超过 35 秒，请检查网关、HTTPS 和网络。');
+      lastError = new Error('模型连接失败或等待超过 60 秒，请检查网关、HTTPS 和网络。');
       continue;
     }
     if (!response.ok) {
