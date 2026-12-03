@@ -188,8 +188,8 @@
     if (title.length < minTitleLength) {
       return '标题不足 ' + minTitleLength + ' 字符（当前 ' + title.length + ' 字符），请补充后再保存。';
     }
-    if (/\b(best|no[.\s]*1|top|guaranteed|cheapest|original|authentic|anti[- ]?bacterial|allergy[- ]free|non[- ]?toxic)\b|100%|https?:|www\.|@/i.test(title)) {
-      return '标题含禁用词或站外联系方式。';
+    if (/https?:|www\.|@/i.test(title)) {
+      return '标题含站外联系方式。';
     }
     const counts = new Map();
     for (const word of title.toLowerCase().match(/[a-z]+/g) || []) {
@@ -222,6 +222,7 @@
   shadow.append(style, container);
   document.documentElement.append(host);
   let items = [], panel = false, busy = false, status = '';
+  let generatingSingle = false;
 
   function element(tag, text, parent) {
     const node = document.createElement(tag);
@@ -243,11 +244,12 @@
     host.hidden = !onPage();
     container.replaceChildren();
     if (host.hidden) return;
-    if (busy) element('div', '', container).className = 'veil';
+    const pageLocked = busy && !generatingSingle;
+    if (pageLocked) element('div', '', container).className = 'veil';
     const bar = element('nav', '', container);
     if (!panel) {
-      button(bar, 'AI 改名', single, { primary: true });
-      button(bar, '批量 AI 改名', batch);
+      button(bar, generatingSingle ? '正在生成标题…' : 'AI 改名', single, { disabled: busy, primary: true });
+      button(bar, '批量 AI 改名', batch, { disabled: busy });
       button(bar, '设置', settings);
       if (items.length) button(bar, '查看结果', () => { panel = true; render(); });
       return;
@@ -255,8 +257,8 @@
     const section = element('section', '', container);
     element('h2', 'TikTok 产品 AI 改名', section);
     const actions = element('nav', '', section);
-    button(actions, '关闭', () => { panel = false; render(); }, { disabled: busy });
-    button(actions, '设置', settings, { disabled: busy });
+    button(actions, '关闭', () => { panel = false; render(); }, { disabled: pageLocked });
+    button(actions, '设置', settings, { disabled: pageLocked });
     const pending = items.filter(item => item.key && !item.saved && !item.recorded);
     button(actions, '重试失败项', () => work(async () => {
       for (const item of pending) await prepareRow(item);
@@ -298,14 +300,15 @@
 
   function settings() { chrome.runtime.sendMessage({ type: 'settings' }).catch(() => {}); }
 
-  async function work(run) {
+  async function work(run, { singleGeneration = false } = {}) {
     if (busy) return;
+    generatingSingle = singleGeneration;
     panel = busy = true;
     status = '';
     render();
     try { await run(); }
     catch (error) { status = error.message; }
-    finally { busy = false; render(); }
+    finally { busy = false; generatingSingle = false; render(); }
   }
 
   async function generate(item) {
@@ -338,7 +341,7 @@
       try { await generate(item); }
       catch (error) { item.error = error.message; }
       status = '检查候选标题后可填入表单。';
-    });
+    }, { singleGeneration: true });
   }
 
   function applySingle(item) {
