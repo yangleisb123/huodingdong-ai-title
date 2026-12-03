@@ -322,7 +322,6 @@
     if (result?.needInline) result = await chrome.runtime.sendMessage({ ...message, inline: await inlineImage(item.image) });
     if (!result?.title) throw err(result?.error || '扩展未收到模型响应。');
     item.recorded = true;
-    if (/^SKIP$/i.test(result.title)) { item.error = '模型判断该商品不适用仿真花提示词。'; return; }
     item.title = result.title;
     item.hasTitle = true;
     item.error = validation(item.title);
